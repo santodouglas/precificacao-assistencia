@@ -376,9 +376,10 @@ function reconstruir(){
   });
   var idx={};
   todas.forEach(function(r){
-    var kq=mapa[r.kq]||r.kq,mod=idx[r.k]||(idx[r.k]={k:r.k,label:r.m,n:0,q:{}});
+    var kq=mapa[r.kq]||r.kq,mod=idx[r.k]||(idx[r.k]={k:r.k,label:r.m,n:0,q:{}}),lab=rotulo[kq]||r.q;
+    if(r.k.indexOf("iph")===0&&kq==="premium/incell"){kq="hd";lab="HD"}
     mod.label=r.m;mod.n++;
-    var q=mod.q[kq]||(mod.q[kq]={label:rotulo[kq]||r.q,rows:[]});
+    var q=mod.q[kq]||(mod.q[kq]={label:lab,rows:[]});
     q.rows.push({c:r.c,d:r.d,f:r.f,o:r.o,cot:r.cot,cid:r.cid});
   });
   S.idx=idx;S.total=total;S.ncot=ncot;S.ultimo=ultimo;
