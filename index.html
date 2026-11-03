@@ -291,8 +291,13 @@ window.__shim=async function(){
 };
 var CONTROLE_ID="1p_oOPO3AhlC4MxUSFbOEThLtlYzAtuZuiKW_SuG_sO0";
 var XLSX_MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-var PADRAO={markup:100,fixo:50,limite:100,precoFixo:250,preferido:"agape"};
-var S={db:null,meses:{},cots:{},buscas:{},regras:Object.assign({},PADRAO),idx:{},query:"",lidos:null,carregou:false,edit:null,logado:{},apagar:null};
+var GRUPOS=[{k:"incell",nome:"Incell / Premium"},{k:"vivid",nome:"Vivid / Diamond"},{k:"oled",nome:"OLED"},{k:"iphone",nome:"iPhone"}];
+var PADRAO={preferido:"agape",grupos:{
+  incell:{markup:100,fixo:50,limite:100,precoFixo:260},
+  vivid:{markup:100,fixo:80,limite:100,precoFixo:320},
+  oled:{markup:100,fixo:120,limite:120,precoFixo:380},
+  iphone:{markup:200,fixo:0,limite:0,precoFixo:0}}};
+var S={db:null,meses:{},cots:{},buscas:{},regras:mesclar({}),idx:{},query:"",lidos:null,carregou:false,edit:null,logado:{},apagar:null};
 var _dm={};var $=function(id){return document.getElementById(id)||_dm[id]||(_dm[id]=document.createElement("div"))};
 var brl=new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"});
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
@@ -300,11 +305,25 @@ function dataBR(iso){var p=iso.split("-");return p[2]+"/"+p[1]+"/"+p[0]}
 function msg(id,t,cls){var e=$(id);e.textContent=t||"";e.className="msg"+(cls?" "+cls:"")}
 
 /* ---------- regras de preço ---------- */
-function preco(custo){
-  var r=S.regras;
-  if(custo<r.limite) return {valor:r.precoFixo,minimo:true};
-  return {valor:custo*(1+r.markup/100)+r.fixo,minimo:false};
+function mesclar(d){
+  var r={preferido:d&&d.preferido!=null?d.preferido:PADRAO.preferido,grupos:{}};
+  GRUPOS.forEach(function(g){r.grupos[g.k]=Object.assign({},PADRAO.grupos[g.k],d&&d.grupos&&d.grupos[g.k]?d.grupos[g.k]:{})});
+  return r;
 }
+/* qual regra vale: iPhone (qualquer qualidade) > OLED > Vivid/Diamond > Incell/demais */
+function grupoDe(modelo,qual){
+  var m=norm(modelo||""),q=norm(qual||"");
+  if(m.indexOf("iph")===0||m.indexOf("iphone")>=0) return "iphone";
+  if(q.indexOf("oled")>=0) return "oled";
+  if(q.indexOf("vivi")>=0||q.indexOf("diamon")>=0) return "vivid";
+  return "incell";
+}
+function preco(custo,modelo,qual){
+  var g=grupoDe(modelo,qual),r=S.regras.grupos[g];
+  if(r.limite>0&&r.precoFixo>0&&custo<r.limite) return {valor:r.precoFixo,minimo:true,grupo:g};
+  return {valor:custo*(1+r.markup/100)+r.fixo,minimo:false,grupo:g};
+}
+function nomeGrupo(k){return GRUPOS.filter(function(g){return g.k===k})[0].nome}
 function ehPref(f){var p=norm(S.regras.preferido);return p&&norm(f).indexOf(p)>=0}
 function melhor(lista){var b=null;lista.forEach(function(x){if(!b||x.o>b.o)b=x});return b}
 
@@ -400,7 +419,7 @@ function estimar(qk){
     var g=grupos[kq],ok=g.c.filter(function(x){return x.sufOk}),usa=ok.length?ok:g.c;
     usa.sort(function(a,b){return a.diff-b.diff});usa=usa.slice(0,3);
     var cs=usa.map(function(x){return x.custo}),lo=Math.min.apply(null,cs),hi=Math.max.apply(null,cs);
-    return {label:g.label,lo:preco(lo).valor,hi:preco(hi).valor,base:usa,parecida:!ok.length,n:g.c.length};
+    return {label:g.label,lo:preco(lo,qk,g.label).valor,hi:preco(hi,qk,g.label).valor,base:usa,parecida:!ok.length,n:g.c.length};
   }).sort(function(a,b){return b.n-a.n}).slice(0,3);
 }
 
@@ -410,8 +429,11 @@ function renderStatus(){
   $("status").textContent=n||S.ncot?("dados até "+S.ultimo+" · "+S.total+" compras de tela"+(S.ncot?" · "+S.ncot+(S.ncot===1?" cotação":" cotações"):"")):(S.carregou?"sem dados ainda":"carregando dados…");
 }
 function renderRegra(){
-  var r=S.regras;
-  $("regra").textContent="custo × "+(1+r.markup/100).toLocaleString("pt-BR")+" + "+brl.format(r.fixo)+" · custo abaixo de "+brl.format(r.limite)+" vira "+brl.format(r.precoFixo)+" · "+(r.preferido?("prefere fornecedor “"+r.preferido+"”, senão o último de qualquer outro"):"último custo de qualquer fornecedor");
+  var r=S.regras,txt=GRUPOS.map(function(g){
+    var x=r.grupos[g.k];
+    return g.nome+": custo × "+(1+x.markup/100).toLocaleString("pt-BR")+(x.fixo?" + "+brl.format(x.fixo):"")+(x.limite>0&&x.precoFixo>0?" (abaixo de "+brl.format(x.limite)+" = "+brl.format(x.precoFixo)+")":"");
+  }).join(" · ");
+  $("regra").textContent=txt+" · "+(r.preferido?("prefere fornecedor “"+r.preferido+"”, senão o último de qualquer outro"):"último custo de qualquer fornecedor");
 }
 function renderMeses(){
   var ids=Object.keys(S.meses).sort();
@@ -454,7 +476,7 @@ function renderBusca(){
     var q=exato.q[kq],a=melhor(q.rows.filter(function(r){return ehPref(r.f)})),o=melhor(q.rows.filter(function(r){return !ehPref(r.f)}));
     var usado=a||o,outras=q.rows.filter(function(r){return r!==usado&&!r.cot}).map(function(r){return r.c}),susp=null;
     if(outras.length>=2){var med=mediana(outras);if(usado.c<med*0.5||usado.c>med*2) susp=med}
-    return {label:q.label,n:q.rows.length,a:a,o:o,usado:usado,p:preco(usado.c),susp:susp};
+    return {label:q.label,n:q.rows.length,a:a,o:o,usado:usado,p:preco(usado.c,exato.label,q.label),susp:susp};
   }).sort(function(x,y){return y.p.valor-x.p.valor});
   res.innerHTML='<div class="modelo"><h2>'+esc(exato.label)+'</h2><span>'+quals.length+(quals.length===1?" qualidade":" qualidades")+' · '+exato.n+(exato.n===1?' compra':' compras')+'</span></div><div class="lista">'+quals.map(function(x){
     var u=x.usado,origem=u.cot?'<span class="tag cot">Cotação</span>':(x.a?'<span class="tag">Fornecedor preferido</span>':'<span class="tag out">Outro fornecedor</span>');
@@ -462,7 +484,7 @@ function renderBusca(){
     var alt=(x.a&&x.o)?'<div class="alt">Outro fornecedor: <b>'+brl.format(x.o.c)+'</b> em '+dataBR(x.o.d)+' ('+esc(x.o.f)+')</div>':"";
     var sp=x.susp!=null?'<div class="susp">⚠ Custo muito diferente das outras compras (mediana '+brl.format(x.susp)+'). Confira se foi erro de digitação na planilha.</div>':"";
     return '<div class="item"><div class="qual">'+esc(x.label)+'<small>'+x.n+(x.n===1?" registro":" registros")+'</small></div>'
-      +'<div class="preco">'+(x.p.minimo?'<small>preço mínimo</small>':'')+brl.format(x.p.valor)+'</div>'
+      +'<div class="preco">'+(x.p.minimo?'<small>preço mínimo</small>':'')+brl.format(x.p.valor)+'<small>regra '+esc(nomeGrupo(x.p.grupo))+'</small></div>'
       +'<div class="det">'+origem+'custo <b>'+brl.format(u.c)+'</b> · '+dataBR(u.d)+' · '+esc(u.f)+'</div>'+alt+sp+'</div>';
   }).join("")+'</div>';
 }
@@ -489,7 +511,7 @@ function limparForm(tudo){
 function previaCot(){
   var c=parseFloat($("cCusto").value),e=$("cPreview");
   if(!(c>0)){e.textContent="";return}
-  var p=preco(c);e.innerHTML='Preço de venda: <b>'+brl.format(p.valor)+'</b>'+(p.minimo?' <small>(preço mínimo)</small>':'');
+  var p=preco(c,$("cModelo")?$("cModelo").value:"",$("cQual").value);e.innerHTML='Preço de venda ('+esc(nomeGrupo(p.grupo))+'): <b>'+brl.format(p.valor)+'</b>'+(p.minimo?' <small>(preço mínimo)</small>':'');
 }
 function renderCot(){
   $("nCot").textContent=S.ncot||"";
@@ -506,7 +528,7 @@ function renderCot(){
   }).join("");
   var ids=Object.keys(S.cots).sort(function(a,b){return S.cots[b].d<S.cots[a].d?-1:S.cots[b].d>S.cots[a].d?1:0});
   $("listaCot").innerHTML=ids.length?ids.map(function(id){
-    var c=S.cots[id],p=preco(c.c),dias=diasDesde(c.d),vel=dias>60?' <span class="tag vel">'+dias+' dias</span>':"",conf=S.apagar===id;
+    var c=S.cots[id],p=preco(c.c,c.m,c.q),dias=diasDesde(c.d),vel=dias>60?' <span class="tag vel">'+dias+' dias</span>':"",conf=S.apagar===id;
     return '<div class="lin"><div class="t">'+esc(c.m)+' · '+esc(c.q)+vel+'</div><div class="d">custo '+brl.format(c.c)+' · '+esc(c.f||"sem fornecedor")+' · '+dataBR(c.d)+'</div><div class="p">'+brl.format(p.valor)+'</div><div class="bt"><button type="button" data-act="edit" data-id="'+esc(id)+'">Editar</button><button type="button" class="perigo" data-act="del" data-id="'+esc(id)+'">'+(conf?'Confirmar apagar':'Apagar')+'</button></div></div>';
   }).join(""):'<div class="dica">Nenhuma cotação salva ainda.</div>';
 }
@@ -617,15 +639,21 @@ async function gravar(){
 }
 async function salvarRegras(){
   if(!S.db){msg("msgRegras","O banco de dados não está disponível nesta visualização.","erro");return}
-  var r={markup:+$("cMarkup").value,fixo:+$("cFixo").value,limite:+$("cLimite").value,precoFixo:+$("cPreco").value,preferido:$("cPref").value.trim()};
-  if([r.markup,r.fixo,r.limite,r.precoFixo].some(function(n){return !isFinite(n)||n<0})){msg("msgRegras","Use apenas números maiores ou iguais a zero.","erro");return}
+  var r={preferido:$("cPref").value.trim(),grupos:{}},ruim=false;
+  GRUPOS.forEach(function(g){
+    var x={markup:+$("m_"+g.k).value,fixo:+$("f_"+g.k).value,limite:+$("l_"+g.k).value,precoFixo:+$("p_"+g.k).value};
+    if([x.markup,x.fixo,x.limite,x.precoFixo].some(function(n){return !isFinite(n)||n<0})) ruim=true;
+    r.grupos[g.k]=x;
+  });
+  if(ruim){msg("msgRegras","Use apenas números maiores ou iguais a zero.","erro");return}
   try{await S.db.doc("config/regras").set(r);msg("msgRegras","Regras salvas.","ok")}
   catch(e){msg("msgRegras","Não consegui salvar"+(e&&e.code==="invalid_argument"?": seu acesso a este app não permite gravar.":"."),"erro")}
 }
 function preencherRegras(){
   var r=S.regras,a=document.activeElement;
   if(a&&a.closest&&a.closest(".cfg")) return;
-  $("cMarkup").value=r.markup;$("cFixo").value=r.fixo;$("cLimite").value=r.limite;$("cPreco").value=r.precoFixo;$("cPref").value=r.preferido;
+  GRUPOS.forEach(function(g){var x=r.grupos[g.k];$("m_"+g.k).value=x.markup;$("f_"+g.k).value=x.fixo;$("l_"+g.k).value=x.limite;$("p_"+g.k).value=x.precoFixo});
+  $("cPref").value=r.preferido;
 }
 
 /* ---------- inicialização ---------- */
@@ -676,7 +704,7 @@ preencherRegras();renderTudo();
     if(!$("viewCot").hidden)renderCot();
   },function(){});
   S.db.doc("config/regras").onSnapshot(function(d){
-    S.regras=Object.assign({},PADRAO,d.exists?d.data():{});preencherRegras();renderRegra();renderBusca();
+    S.regras=mesclar(d.exists?d.data():{});preencherRegras();renderRegra();renderBusca();
   },function(){});
 })();
 </script></body></html>
