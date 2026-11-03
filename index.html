@@ -403,7 +403,7 @@ function parseModelo(k){
   var m=norm(k).match(/^(.*?)(\d+)\s*(.*)$/); if(!m) return null;
   return {pre:m[1].trim(),num:parseInt(m[2],10),suf:m[3].trim()};
 }
-function estimar(qk){
+function estimar(qk,todas){
   var p=parseModelo(qk); if(!p) return [];
   var maxd=p.pre.indexOf("iphone")>=0?3:4,grupos={};
   Object.keys(S.idx).forEach(function(k2){
@@ -419,8 +419,8 @@ function estimar(qk){
     var g=grupos[kq],ok=g.c.filter(function(x){return x.sufOk}),usa=ok.length?ok:g.c;
     usa.sort(function(a,b){return a.diff-b.diff});usa=usa.slice(0,3);
     var cs=usa.map(function(x){return x.custo}),lo=Math.min.apply(null,cs),hi=Math.max.apply(null,cs);
-    return {label:g.label,lo:preco(lo,qk,g.label).valor,hi:preco(hi,qk,g.label).valor,base:usa,parecida:!ok.length,n:g.c.length};
-  }).sort(function(a,b){return b.n-a.n}).slice(0,3);
+    return {kq:kq,label:g.label,lo:preco(lo,qk,g.label).valor,hi:preco(hi,qk,g.label).valor,base:usa,parecida:!ok.length,n:g.c.length};
+  }).sort(function(a,b){return b.n-a.n}).slice(0,todas?20:3);
 }
 
 /* ---------- tela ---------- */
@@ -450,9 +450,9 @@ function semResultado(qk){
   if(apr.length) h+='<div><div class="grupo">Você quis dizer?</div><div id="aprox" class="chips">'+apr.map(function(m){return '<button type="button" class="chip" data-k="'+esc(m.k)+'">'+esc(m.label)+'<small>'+m.n+'</small></button>'}).join("")+'</div></div>';
   if(con.length) h+='<div><div class="grupo">Modelos conhecidos sem compra</div><div class="chips">'+con.map(function(n){return '<button type="button" class="chip" data-pop="'+esc(n)+'">'+esc(n)+'</button>'}).join("")+'</div></div>';
   if(est.length){
-    h+='<div><div class="grupo">Estimativa pelo seu histórico</div><div class="aviso-est">Não é preço confirmado. Confirme o custo com o fornecedor antes de passar ao cliente.</div><div class="lista">'+est.map(function(e){
+    h+='<div><div class="grupo">Estimativa pelo seu histórico</div><div class="aviso-est">Preço estimado — <b>confirmar com o gerente</b> antes de passar ao cliente.</div><div class="lista">'+est.map(function(e){
       var f=e.lo===e.hi?brl.format(e.lo):brl.format(e.lo)+" – "+brl.format(e.hi);
-      return '<div class="item est"><div class="qual">'+esc(e.label)+'<small>estimativa</small></div><div class="preco">'+f+'</div><div class="det">com base em '+e.base.map(function(b){return esc(b.m)+" ("+brl.format(b.custo)+")"}).join(", ")+(e.parecida?" · linha parecida, menos precisa":"")+'</div></div>';
+      return '<div class="item est"><div class="qual">'+esc(e.label)+'<small>estimativa · confirmar com gerente</small></div><div class="preco">'+f+'</div><div class="det">com base em '+e.base.map(function(b){return esc(b.m)+" ("+brl.format(b.custo)+")"}).join(", ")+(e.parecida?" · linha parecida, menos precisa":"")+'</div></div>';
     }).join("")+'</div></div>';
   } else if(parseModelo(qk)) h+='<div class="dica">Sem modelos parecidos no histórico para estimar.</div>';
   h+='<div class="linha"><button type="button" class="primario" data-act="cotar" data-m="'+esc(S.query.trim())+'">Cadastrar cotação para este modelo</button></div></div>';
@@ -478,6 +478,11 @@ function renderBusca(){
     if(outras.length>=2){var med=mediana(outras);if(usado.c<med*0.5||usado.c>med*2) susp=med}
     return {label:q.label,n:q.rows.length,a:a,o:o,usado:usado,p:preco(usado.c,exato.label,q.label),susp:susp};
   }).sort(function(x,y){return y.p.valor-x.p.valor});
+  var faltam=estimar(exato.k,true).filter(function(e){return !exato.q[e.kq]});
+  var htmlFalta=faltam.length?'<div class="aviso-est">Sem custo registrado para estas qualidades. Preço estimado pelos modelos parecidos — <b>confirmar com o gerente</b> antes de passar ao cliente.</div><div class="lista">'+faltam.map(function(e){
+    var f=e.lo===e.hi?brl.format(e.lo):brl.format(e.lo)+" – "+brl.format(e.hi);
+    return '<div class="item est"><div class="qual">'+esc(e.label)+'<small>estimativa · confirmar com gerente</small></div><div class="preco">'+f+'</div><div class="det">com base em '+e.base.map(function(b){return esc(b.m)+" ("+brl.format(b.custo)+")"}).join(", ")+(e.parecida?" · linha parecida, menos precisa":"")+'</div><div class="alt"><button type="button" data-act="cotar" data-m="'+esc(exato.label)+'" data-q="'+esc(e.label)+'">Cotar esta qualidade</button></div></div>';
+  }).join("")+'</div>':"";
   res.innerHTML='<div class="modelo"><h2>'+esc(exato.label)+'</h2><span>'+quals.length+(quals.length===1?" qualidade":" qualidades")+' · '+exato.n+(exato.n===1?' compra':' compras')+'</span></div><div class="lista">'+quals.map(function(x){
     var u=x.usado,origem=u.cot?'<span class="tag cot">Cotação</span>':(x.a?'<span class="tag">Fornecedor preferido</span>':'<span class="tag out">Outro fornecedor</span>');
     if(u.cot&&diasDesde(u.d)>60) origem+='<span class="tag vel">cotação com '+diasDesde(u.d)+' dias</span>';
@@ -486,7 +491,7 @@ function renderBusca(){
     return '<div class="item"><div class="qual">'+esc(x.label)+'<small>'+x.n+(x.n===1?" registro":" registros")+'</small></div>'
       +'<div class="preco">'+(x.p.minimo?'<small>preço mínimo</small>':'')+brl.format(x.p.valor)+'<small>regra '+esc(nomeGrupo(x.p.grupo))+'</small></div>'
       +'<div class="det">'+origem+'custo <b>'+brl.format(u.c)+'</b> · '+dataBR(u.d)+' · '+esc(u.f)+'</div>'+alt+sp+'</div>';
-  }).join("")+'</div>';
+  }).join("")+'</div>'+htmlFalta;
 }
 /* ---------- cotações ---------- */
 function irAba(nome){
@@ -496,9 +501,10 @@ function irAba(nome){
   $("abaBusca").setAttribute("aria-selected",String(!cot));$("abaCot").setAttribute("aria-selected",String(cot));
   if(cot) renderCot();
 }
-function prepararCotacao(modelo){
+function prepararCotacao(modelo,qual){
   S.edit=null;limparForm(true);
   $("cModelo").value=modelo||"";
+  if(qual) $("cQual").value=qual;
   irAba("cot");
   $("cotTitulo").textContent="Nova cotação";$("btnCotCancelar").hidden=true;
   setTimeout(function(){(modelo?$("cCusto"):$("cModelo")).focus()},50);
@@ -673,7 +679,7 @@ $("resultado").addEventListener("click",function(e){
   var c=e.target.closest(".chip"),b=e.target.closest("[data-act]");
   if(c&&c.dataset.k){var m=S.idx[c.dataset.k];S.query=m.label;$("q").value=m.label;renderBusca()}
   else if(c&&c.dataset.pop){S.query=c.dataset.pop;$("q").value=c.dataset.pop;renderBusca()}
-  else if(b&&b.dataset.act==="cotar"){registrarBusca();prepararCotacao(b.dataset.m)}
+  else if(b&&b.dataset.act==="cotar"){registrarBusca();prepararCotacao(b.dataset.m,b.dataset.q)}
 });
 $("viewCot").addEventListener("click",function(e){
   var b=e.target.closest("[data-act]");if(!b) return;
