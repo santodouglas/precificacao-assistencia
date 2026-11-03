@@ -315,7 +315,7 @@ function grupoDe(modelo,qual){
   var m=norm(modelo||""),q=norm(qual||"");
   if(m.indexOf("iph")===0||m.indexOf("iphone")>=0) return "iphone";
   if(q.indexOf("oled")>=0) return "oled";
-  if(q.indexOf("vivi")>=0||q.indexOf("diamon")>=0) return "vivid";
+  if(q.indexOf("vivi")>=0||q.indexOf("vital")>=0||q.indexOf("diamon")>=0) return "vivid";
   return "incell";
 }
 function preco(custo,modelo,qual){
