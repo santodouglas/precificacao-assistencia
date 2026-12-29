@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Teste: Gemini x modelos vizinhos</title>
+<style>
+:root{--bg:#F2F5F6;--surface:#fff;--ink:#13242B;--muted:#587078;--line:#D5DDE1;--accent:#0A6C78;--bad:#B3261E;--good:#1D7A49;--warn:#A5560A;
+--mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0E1A1F;--surface:#16252B;--ink:#E5EEF1;--muted:#93A8B0;--line:#294049;--accent:#52C2CF;--bad:#F29A93;--good:#5FCB8F;--warn:#E9A55C}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px 16px 48px}
+.wrap{max-width:880px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+h1{font-size:21px;margin:0}
+h2{font-size:16px;margin:0 0 8px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.dica{font-size:13px;color:var(--muted);margin:0}
+label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+input,select{font:500 15px var(--mono);padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);min-width:0}
+.linha{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+button{font:500 14px system-ui,sans-serif;padding:9px 14px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}
+button.pri{background:var(--accent);color:#fff;border-color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+.msg{font-size:14px;min-height:20px}.erro{color:var(--bad)}.ok{color:var(--good)}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:5px 7px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.rolar{overflow-x:auto}
+.neg{color:var(--bad)}.pos{color:var(--good)}.mut{color:var(--muted)}
+pre{margin:0;font:12px var(--mono);white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Teste: Gemini x modelos vizinhos <small class="mut" style="font-weight:400">· página de teste, não oficial</small></h1>
+  <p class="dica">Compara duas formas de estimar o custo de uma tela quando ele não é conhecido, usando os custos reais do <code>dados.json</code> como gabarito. Ao Gemini só vão o <b>modelo</b> e a <b>qualidade</b>. Nenhum custo ou fornecedor sai daqui.</p>
+
+  <section class="card">
+    <h2>1. Acesso</h2>
+    <div class="linha">
+      <label for="senha">Senha de acesso (a mesma da variável ACESSO_TESTE)<input id="senha" type="password" autocomplete="off" style="min-width:260px"></label>
+    </div>
+    <div class="msg" id="msgDados" aria-live="polite">carregando dados…</div>
+  </section>
+
+  <section class="card">
+    <h2>2. Consulta avulsa</h2>
+    <div class="linha">
+      <label for="aModelo">Modelo<input id="aModelo" placeholder="ex.: iPhone 12" autocomplete="off"></label>
+      <label for="aQual">Qualidade
+        <select id="aQual"><option value="OLED">OLED</option><option value="Vivid / Diamond">Vivid / Diamond</option><option value="Incell / Premium (JK, HD)">Incell / Premium</option></select></label>
+      <button class="pri" id="btnAvulsa" type="button">Perguntar ao Gemini</button>
+    </div>
+    <div class="msg" id="msgAvulsa" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>3. Teste automático com custos reais</h2>
+    <p class="dica">Sorteia pares modelo + qualidade que têm custo real no <code>dados.json</code>, pergunta ao Gemini (sem mostrar o custo) e compara com a regra de vizinhos. O plano grátis tem limite diário baixo; se der erro de limite, o teste para e mostra o que já rodou.</p>
+    <div class="linha">
+      <label for="tQtd">Quantidade<input id="tQtd" type="number" min="2" max="40" value="14" style="width:90px"></label>
+      <label for="tEsc">Aparelhos<select id="tEsc"><option value="ambos">Android e iPhone</option><option value="android">Só Android</option><option value="iphone">Só iPhone</option></select></label>
+      <label for="tSemente">Semente do sorteio<input id="tSemente" type="number" value="1" style="width:90px"></label>
+      <label for="tPausa">Pausa entre consultas (s)<input id="tPausa" type="number" min="1" max="30" value="7" style="width:90px"></label>
+      <button class="pri" id="btnRodar" type="button">Rodar teste</button>
+      <button id="btnParar" type="button" disabled>Parar</button>
+      <button id="btnCopiar" type="button" disabled>Copiar resultado</button>
+    </div>
+    <div class="msg" id="msgTeste" aria-live="polite"></div>
+    <div id="resumo"></div>
+    <div class="rolar"><table id="tab" hidden>
+      <thead><tr><th>Aparelho</th><th>Qualidade</th><th>Custo real</th><th>Gemini (faixa)</th><th>Erro Gemini</th><th>Vizinhos (faixa ±25%)</th><th>Erro vizinhos</th></tr></thead>
+      <tbody id="corpo"></tbody>
+    </table></div>
+  </section>
+</div>
+<script>
+"use strict";
+function $(id){return document.getElementById(id)}
+function norm(s){return String(s==null?"":s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()}
+function brl(n){return "R$ "+Math.round(n).toLocaleString("pt-BR")}
+function parseModelo(k){var m=norm(k).match(/^(.*?)(\d+)\s*(.*)$/);if(!m)return null;return {pre:m[1].trim(),num:parseInt(m[2],10),suf:m[3].trim()}}
+function grupoQ(kq){var q=norm(kq||"");if(q.indexOf("oled")>=0)return "oled";if(q.indexOf("vivi")>=0||q.indexOf("vital")>=0||q.indexOf("diamon")>=0)return "vivid";return "incell"}
+var NOME_GQ={oled:"OLED",vivid:"Vivid / Diamond",incell:"Incell / Premium (JK, HD)"};
+var CURTO_GQ={oled:"OLED",vivid:"Vivid",incell:"Incell"};
+var D=null,IDX={};
+
+/* ---- índice de compras e cotações (mesma lógica do app v5) ---- */
+function construir(d){
+  var idx={};
+  function add(k,m,kq,q,c,dt,f,o){
+    if(!k||!(c>0))return;
+    var mod=idx[k]||(idx[k]={k:k,label:m,q:{}}),g=grupoQ(kq||q);
+    mod.label=m;(mod.q[g]||(mod.q[g]=[])).push({c:c,d:dt,f:f||"",o:o});
+  }
+  Object.keys(d.meses||{}).sort().forEach(function(id){(d.meses[id].linhas||[]).forEach(function(l,i){add(l.k||norm(l.m),l.m,l.kq,l.q,l.c,l.d,l.f,l.d+"|"+id+"|"+String(i).padStart(5,"0"))})});
+  Object.keys(d.cots||{}).forEach(function(id){var c=d.cots[id];add(c.k||norm(c.m),c.m,c.kq,c.q,c.c,c.d,c.f,c.d+"|~|"+id)});
+  return idx;
+}
+function melhor(l){var b=null;l.forEach(function(x){if(!b||x.o>b.o)b=x});return b}
+function ehPref(f){var p=norm((D.regras&&D.regras.preferido)||"");return p&&norm(f).indexOf(p)>=0}
+function custoDoModelo(mod,g){
+  var rows=mod.q[g];if(!rows||!rows.length)return null;
+  var a=melhor(rows.filter(function(r){return ehPref(r.f)})),o=melhor(rows.filter(function(r){return !ehPref(r.f)})),u=a||o;
+  return u?u.c:null;
+}
+/* estimativa por vizinhos: só ENTRE um modelo mais antigo e um mais novo da mesma linha e mesma qualidade; interpola; ±25% */
+function vizinhos(k,g){
+  var p=parseModelo(k);if(!p)return null;
+  var maxd=p.pre.indexOf("iphone")>=0?3:4,b=null,a=null;
+  Object.keys(IDX).forEach(function(k2){
+    var q2=parseModelo(k2);if(!q2||q2.pre!==p.pre||k2===norm(k))return;
+    var dif=q2.num-p.num;if(dif===0||Math.abs(dif)>maxd)return;
+    var c=custoDoModelo(IDX[k2],g);if(c==null)return;
+    var at=dif<0?b:a;
+    if(!at||Math.abs(dif)<Math.abs(at.dif)){var o={dif:dif,num:q2.num,custo:c};if(dif<0)b=o;else a=o}
+  });
+  if(!b||!a)return null;
+  var centro=b.custo+(a.custo-b.custo)*(p.num-b.num)/(a.num-b.num);
+  return {centro:centro,lo:centro*0.75,hi:centro*1.25};
+}
+
+/* ---- sorteio com semente ---- */
+function mulberry(s){return function(){s|=0;s=s+0x6D2B79F5|0;var t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function pares(esc){
+  var out=[];
+  Object.keys(IDX).forEach(function(k){
+    var p=parseModelo(k);if(!p)return;
+    var ehIph=p.pre.indexOf("iphone")>=0;
+    if(esc==="iphone"&&!ehIph)return;if(esc==="android"&&ehIph)return;
+    Object.keys(IDX[k].q).forEach(function(g){var c=custoDoModelo(IDX[k],g);if(c!=null)out.push({k:k,label:IDX[k].label,g:g,real:c,iph:ehIph})});
+  });
+  out.sort(function(a,b){return a.k<b.k?-1:a.k>b.k?1:a.g<b.g?-1:1});
+  return out;
+}
+function sortear(esc,n,semente){
+  var rnd=mulberry(semente),todos=pares(esc);
+  function emb(l){for(var i=l.length-1;i>0;i--){var j=Math.floor(rnd()*(i+1)),t=l[i];l[i]=l[j];l[j]=t}return l}
+  if(esc!=="ambos")return emb(todos).slice(0,n);
+  var ip=emb(todos.filter(function(x){return x.iph})),an=emb(todos.filter(function(x){return !x.iph}));
+  var nIp=Math.min(ip.length,Math.floor(n/2)),nAn=Math.min(an.length,n-nIp);
+  return emb(ip.slice(0,nIp).concat(an.slice(0,nAn)));
+}
+
+/* ---- chamada ao servidor ---- */
+async function perguntar(modelo,qualidade){
+  var r=await fetch("/api/estimar",{method:"POST",headers:{"Content-Type":"application/json","x-acesso":$("senha").value},body:JSON.stringify({modelo:modelo,qualidade:qualidade})});
+  var j={};try{j=await r.json()}catch(e){}
+  if(!r.ok){var e=new Error(j.erro||("erro "+r.status));e.status=r.status;throw e}
+  return j;
+}
+function erro(est,real){return (est-real)/real*100}
+function fmtErro(v){return v==null?"—":'<span class="'+(Math.abs(v)<=25?"pos":"neg")+'">'+(v>=0?"+":"")+Math.round(v)+"%</span>"}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+
+var RES=[],PARAR=false;
+function resumo(){
+  function stat(lista,campo,faixa){
+    var v=lista.filter(function(x){return x[campo]!=null});
+    if(!v.length)return "sem casos";
+    var m=v.reduce(function(s,x){return s+Math.abs(x[campo])},0)/v.length;
+    var dentro=v.filter(function(x){return x[faixa]}).length;
+    return v.length+" casos · erro médio "+m.toFixed(0)+"% · custo real dentro da faixa "+dentro+"/"+v.length;
+  }
+  var ip=RES.filter(function(x){return x.iph}),an=RES.filter(function(x){return !x.iph}),h="";
+  [["Android",an],["iPhone",ip],["Todos",RES]].forEach(function(p){
+    if(!p[1].length)return;
+    h+="<tr><td><b>"+p[0]+"</b></td><td>Gemini: "+stat(p[1],"eg","dg")+"</td><td>Vizinhos: "+stat(p[1],"ev","dv")+"</td></tr>";
+  });
+  $("resumo").innerHTML=h?'<div class="rolar"><table><thead><tr><th></th><th>Gemini</th><th>Vizinhos (±25%)</th></tr></thead><tbody>'+h+"</tbody></table></div>":"";
+}
+function linhaTab(x){
+  return "<tr><td>"+esc(x.label)+"</td><td>"+esc(CURTO_GQ[x.g])+"</td><td>"+brl(x.real)+"</td><td>"+(x.gem?brl(x.gem.custo_min)+" – "+brl(x.gem.custo_max)+' <span class="mut">('+esc(x.gem.confianca)+")</span>":'<span class="neg">falhou</span>')+"</td><td>"+fmtErro(x.eg)+"</td><td>"+(x.viz?brl(x.viz.lo)+" – "+brl(x.viz.hi):'<span class="mut">sem estimativa</span>')+"</td><td>"+fmtErro(x.ev)+"</td></tr>";
+}
+function textoCopiavel(){
+  var l=["aparelho | qualidade | custo real | gemini min-max (conf) | erro gemini | vizinhos lo-hi | erro vizinhos"];
+  RES.forEach(function(x){l.push([x.label,CURTO_GQ[x.g],Math.round(x.real),x.gem?Math.round(x.gem.custo_min)+"-"+Math.round(x.gem.custo_max)+" ("+x.gem.confianca+")":"falhou",x.eg==null?"-":Math.round(x.eg)+"%",x.viz?Math.round(x.viz.lo)+"-"+Math.round(x.viz.hi):"sem estimativa",x.ev==null?"-":Math.round(x.ev)+"%"].join(" | "))});
+  return l.join("\n");
+}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+async function rodar(){
+  if(!$("senha").value){msg("msgTeste","Digite a senha de acesso.","erro");return}
+  var n=Math.max(2,Math.min(40,parseInt($("tQtd").value,10)||14)),pausa=Math.max(1,Math.min(30,parseInt($("tPausa").value,10)||7))*1000;
+  var lista=sortear($("tEsc").value,n,parseInt($("tSemente").value,10)||1);
+  if(!lista.length){msg("msgTeste","Não há casos com custo real para essa escolha.","erro");return}
+  RES=[];PARAR=false;$("corpo").innerHTML="";$("tab").hidden=false;$("btnRodar").disabled=true;$("btnParar").disabled=false;$("btnCopiar").disabled=true;
+  var motivo="";
+  for(var i=0;i<lista.length&&!PARAR;i++){
+    var it=lista[i];msg("msgTeste","Consulta "+(i+1)+" de "+lista.length+": "+it.label+" "+CURTO_GQ[it.g]+"…");
+    var x={k:it.k,label:it.label,g:it.g,real:it.real,iph:it.iph,gem:null,eg:null,dg:false,viz:null,ev:null,dv:false};
+    var v=vizinhos(it.k,it.g);
+    if(v){x.viz=v;x.ev=erro(v.centro,it.real);x.dv=it.real>=v.lo&&it.real<=v.hi}
+    try{
+      var g=await perguntar(it.label,NOME_GQ[it.g]);
+      x.gem=g;var c=(g.custo_min+g.custo_max)/2;x.eg=erro(c,it.real);x.dg=it.real>=g.custo_min&&it.real<=g.custo_max;
+    }catch(e){
+      motivo=e.message;
+      if(e.status===401||e.status===429||e.status===503||e.status===502){RES.push(x);$("corpo").insertAdjacentHTML("beforeend",linhaTab(x));motivo=e.message;break}
+    }
+    RES.push(x);$("corpo").insertAdjacentHTML("beforeend",linhaTab(x));resumo();
+    if(i<lista.length-1&&!PARAR)await sleep(pausa);
+  }
+  resumo();
+  $("btnRodar").disabled=false;$("btnParar").disabled=true;$("btnCopiar").disabled=!RES.length;
+  msg("msgTeste",motivo?("Parou: "+motivo+". Resultado parcial abaixo ("+RES.length+" casos)."):(PARAR?"Parado pelo usuário.":"Teste concluído: "+RES.length+" casos. Use “Copiar resultado” e cole no chat."),motivo?"erro":"ok");
+}
+function msg(id,t,c){var e=$(id);e.textContent=t||"";e.className="msg"+(c?" "+c:"")}
+async function avulsa(){
+  var m=$("aModelo").value.trim();if(!m){msg("msgAvulsa","Digite o modelo.","erro");return}
+  if(!$("senha").value){msg("msgAvulsa","Digite a senha de acesso.","erro");return}
+  msg("msgAvulsa","Perguntando…");$("btnAvulsa").disabled=true;
+  try{
+    var g=await perguntar(m,$("aQual").value),t="Gemini: "+brl(g.custo_min)+" a "+brl(g.custo_max)+" (confiança "+g.confianca+")"+(g.obs?" — "+g.obs:"");
+    var k=norm(m),gq=grupoQ($("aQual").value),mod=IDX[k],real=mod?custoDoModelo(mod,gq):null,v=vizinhos(k,gq);
+    if(real!=null)t+=" · custo real no dados.json: "+brl(real);
+    t+=" · vizinhos: "+(v?brl(v.lo)+" a "+brl(v.hi):"sem estimativa");
+    msg("msgAvulsa",t,"ok");
+  }catch(e){msg("msgAvulsa",e.message,"erro")}
+  finally{$("btnAvulsa").disabled=false}
+}
+$("btnRodar").addEventListener("click",rodar);
+$("btnParar").addEventListener("click",function(){PARAR=true;$("btnParar").disabled=true});
+$("btnCopiar").addEventListener("click",async function(){
+  var t=textoCopiavel();
+  try{await navigator.clipboard.writeText(t);msg("msgTeste","Resultado copiado. Cole no chat.","ok")}
+  catch(e){var ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand("copy");msg("msgTeste","Resultado copiado. Cole no chat.","ok")}catch(x){msg("msgTeste","Não consegui copiar. Selecione a tabela e copie.","erro")}document.body.removeChild(ta)}
+});
+$("btnAvulsa").addEventListener("click",avulsa);
+(async function(){
+  try{
+    var r=await fetch("dados.json?v="+Date.now());if(!r.ok)throw new Error("dados.json não encontrado");
+    D=await r.json();IDX=construir(D);
+    var np=pares("ambos").length;
+    msg("msgDados","Dados lidos: "+Object.keys(IDX).length+" modelos, "+np+" pares modelo+qualidade com custo real.","ok");
+  }catch(e){msg("msgDados","Não consegui ler o dados.json: "+e.message,"erro")}
+})();
+</script>
+</body>
+</html>
