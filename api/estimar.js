@@ -12,7 +12,7 @@ const MODELO_PADRAO = "gemini-3.6-flash";
 const LIMITE_CORPO = 2048;
 const JANELA_MS = 60000;
 const MAX_NA_JANELA = 30; // por instância; a proteção real é a senha
-const TEMPO_MAX_MS = 9000;
+const TEMPO_MAX_MS = 50000;
 const marcas = [];
 
 const SISTEMA =
@@ -142,7 +142,7 @@ async function handler(req, res, deps) {
   const modelo = env.GEMINI_MODEL && /^[a-z0-9.\-]+$/i.test(env.GEMINI_MODEL) ? env.GEMINI_MODEL : MODELO_PADRAO;
   let r;
   try { r = await perguntarGemini(chave, modelo, aparelho, qualidade, fetchFn); } catch (e) {
-    return responder(res, 504, { erro: "o Gemini não respondeu a tempo" });
+    return responder(res, 504, { erro: "o Gemini demorou demais para responder (mais de 50 segundos); tente de novo" });
   }
   if (r.status === 429) return responder(res, 429, { erro: "limite grátis do Gemini atingido; tente de novo em alguns minutos (ou amanhã)" }, { "Retry-After": "60" });
   if (r.status === 404) return responder(res, 502, { erro: "modelo do Gemini não encontrado; defina GEMINI_MODEL na Vercel com um modelo disponível no seu AI Studio", modelo });
