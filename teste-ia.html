@@ -29,12 +29,21 @@ th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05
 .rolar{overflow-x:auto}
 .neg{color:var(--bad)}.pos{color:var(--good)}.mut{color:var(--muted)}
 pre{margin:0;font:12px var(--mono);white-space:pre-wrap}
+.tabq td.preco{font-weight:600}
+.tabq td.av{white-space:normal;min-width:170px;font-size:12px}
+.tabq td.eq{white-space:normal;max-width:260px;font-size:12px;color:var(--muted)}
+.alerta{color:var(--warn);font-weight:700}
+.nao td{color:var(--muted)}
+.interno-aviso{font-size:12px;color:var(--warn);margin:0 0 6px}
+.refs{margin-top:12px}
+.refs h3{font-size:13px;margin:0 0 4px}
+.ocultar .interno,.ocultar .motivo{display:none}
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>Teste: Gemini x modelos vizinhos <small class="mut" style="font-weight:400">· página de teste, não oficial</small></h1>
-  <p class="dica">Compara duas formas de estimar o custo de uma tela quando ele não é conhecido, usando os custos reais do <code>dados.json</code> como gabarito. Ao Gemini só vão o <b>modelo</b> e a <b>qualidade</b>. Nenhum custo ou fornecedor sai daqui.</p>
+  <p class="dica">Compara duas formas de estimar o custo de uma tela quando ele não é conhecido, usando os custos reais do <code>dados.json</code> como gabarito. Ao Gemini só vai o <b>modelo</b> (no teste 3, também a qualidade). Nenhum custo ou fornecedor sai daqui.</p>
 
   <section class="card">
     <h2>1. Acesso</h2>
@@ -46,13 +55,15 @@ pre{margin:0;font:12px var(--mono);white-space:pre-wrap}
 
   <section class="card">
     <h2>2. Consulta avulsa</h2>
+    <p class="dica">Digite só o modelo. A IA estima o <b>custo de compra</b> (o que você paga ao fornecedor) de cada qualidade; o <b>preço ao cliente</b> sai da regra de margem do app.</p>
     <div class="linha">
       <label for="aModelo">Modelo<input id="aModelo" placeholder="ex.: iPhone 12" autocomplete="off"></label>
-      <label for="aQual">Qualidade
-        <select id="aQual"><option value="OLED">OLED</option><option value="Vivid / Diamond">Vivid / Diamond</option><option value="Incell / Premium (JK, HD)">Incell / Premium</option></select></label>
-      <button class="pri" id="btnAvulsa" type="button">Perguntar ao Gemini</button>
+      <button class="pri" id="btnAvulsa" type="button">Perguntar à IA</button>
+      <button id="btnCancelar" type="button" hidden>Cancelar</button>
+      <button id="btnOcultar" type="button" hidden>Ocultar custo</button>
     </div>
     <div class="msg" id="msgAvulsa" aria-live="polite"></div>
+    <div id="resAvulsa" class="rolar"></div>
   </section>
 
   <section class="card">
@@ -110,7 +121,7 @@ function vizinhos(k,g){
   var p=parseModelo(k);if(!p)return null;
   var maxd=p.pre.indexOf("iphone")>=0?3:4,b=null,a=null;
   Object.keys(IDX).forEach(function(k2){
-    var q2=parseModelo(k2);if(!q2||q2.pre!==p.pre||k2===norm(k))return;
+    var q2=parseModelo(k2);if(!q2||q2.pre!==p.pre||compacto(k2)===compacto(k))return;
     var dif=q2.num-p.num;if(dif===0||Math.abs(dif)>maxd)return;
     var c=custoDoModelo(IDX[k2],g);if(c==null)return;
     var at=dif<0?b:a;
@@ -119,6 +130,71 @@ function vizinhos(k,g){
   if(!b||!a)return null;
   var centro=b.custo+(a.custo-b.custo)*(p.num-b.num)/(a.num-b.num);
   return {centro:centro,lo:centro*0.75,hi:centro*1.25};
+}
+
+/* ---- regra de preço (a mesma do app v5): custo real do iPhone ×2,5; custo estimado: faixa de ×2,5 a ×3 ---- */
+var PADRAO={incell:{markup:100,fixo:50,limite:100,precoFixo:260},vivid:{markup:100,fixo:80,limite:100,precoFixo:320},oled:{markup:100,fixo:120,limite:120,precoFixo:380},iphone:{markup:150,fixo:0,limite:0,precoFixo:0,markupEst:200}};
+function compacto(s){return norm(s).replace(/[^a-z0-9]/g,"")}
+function ehIphone(m){return /^(iphone|iph|ip)\s*(se|xs|xr|x|\d+)\b/.test(norm(m))}
+function precoDe(custo,g,alto){
+  var r=PADRAO[g];
+  if(r.limite>0&&r.precoFixo>0&&custo<r.limite)return r.precoFixo;
+  var mk=(alto&&g==="iphone"&&r.markupEst>0)?Math.max(r.markupEst,r.markup):r.markup;
+  return custo*(1+mk/100)+r.fixo;
+}
+/* Premium usa a regra do Incell; Diamond, a do Vivid */
+/* a regra tem um degrau (ex.: Vivid abaixo de R$ 100 = R$ 320 fixo; em R$ 100 = R$ 280), então ordeno os dois extremos */
+function faixaPreco(cmin,cmax,g){var a=precoDe(cmin,g,false),b=precoDe(cmax,g,true);return {lo:Math.floor(Math.min(a,b)/5)*5,hi:Math.ceil(Math.max(a,b)/5)*5}}
+function fmtFaixa(f){return f.lo===f.hi?brl(f.lo):brl(f.lo)+" a "+brl(f.hi)}
+function achaChave(m){var c=compacto(m),ks=Object.keys(IDX);for(var i=0;i<ks.length;i++)if(compacto(ks[i])===c)return ks[i];return null}
+
+/* motivos para o ⚠ (a confiança da IA sozinha não basta: no iPhone 12 OLED ela disse "alta" e errou) */
+function motivosAviso(l,iph,k){
+  var m=[];
+  if(l.confianca!=="alta")m.push("confiança "+(l.confianca==="media"?"média":"baixa")+" da IA");
+  if(l.custo_min>0&&l.custo_max/l.custo_min>1.5)m.push("faixa de custo larga");
+  if(iph)m.push("iPhone: IA ainda sem validação");
+  var v=vizinhos(k,grupoQ(l.qualidade));
+  if(v){var c=(l.custo_min+l.custo_max)/2;if(Math.abs(c-v.centro)/v.centro>0.25)m.push("difere dos seus custos vizinhos (≈"+brl(v.centro)+")")}
+  return m;
+}
+
+/* modelo anterior e seguinte (mesma linha; se não houver, a mais próxima) com os SEUS custos reais */
+function referencias(k){
+  var p=parseModelo(k);if(!p)return null;
+  var maxd=p.pre.indexOf("iphone")>=0?3:4,ant=null,seg=null;
+  Object.keys(IDX).forEach(function(k2){
+    var q=parseModelo(k2);if(!q||q.pre!==p.pre||compacto(k2)===compacto(k))return;
+    var dif=q.num-p.num;if(dif===0||Math.abs(dif)>maxd)return;
+    var n={k:k2,dif:dif,mesma:q.suf===p.suf},at=dif<0?ant:seg;
+    if(!at||(n.mesma&&!at.mesma)||(n.mesma===at.mesma&&Math.abs(dif)<Math.abs(at.dif))){if(dif<0)ant=n;else seg=n}
+  });
+  return {ant:ant,seg:seg};
+}
+function custosTxt(mod){
+  var o=[];["oled","vivid","incell"].forEach(function(g){var c=custoDoModelo(mod,g);if(c!=null)o.push(esc(NOME_GQ[g].replace(" (JK, HD)",""))+" "+brl(c))});
+  return o.length?o.join(" · "):'<span class="mut">sem custo seu</span>';
+}
+function htmlRefs(k){
+  var r=referencias(k);if(!r)return "";
+  function lin(tit,n){return "<tr><td>"+tit+"</td><td>"+(n?esc(IDX[n.k].label)+(n.mesma?"":' <span class="mut">(outra versão)</span>'):'<span class="mut">—</span>')+"</td><td>"+(n?custosTxt(IDX[n.k]):'<span class="mut">sem custo seu</span>')+"</td></tr>"}
+  var proprio=IDX[k]?"<tr><td>Este modelo</td><td>"+esc(IDX[k].label)+"</td><td>"+custosTxt(IDX[k])+"</td></tr>":"";
+  return '<div class="refs interno"><h3>Referências: modelos próximos (seus custos reais)</h3><table><thead><tr><th></th><th>Modelo</th><th>Custo que você pagou</th></tr></thead><tbody>'+lin("Anterior",r.ant)+proprio+lin("Seguinte",r.seg)+"</tbody></table></div>";
+}
+
+function htmlTabela(m,j){
+  var k=achaChave(m)||norm(m),iph=j.aparelho_tipo==="iphone";
+  var h='<p class="interno-aviso interno">Custo é interno: não informe este valor ao cliente.</p>';
+  h+='<table class="tabq"><thead><tr><th>Qualidade</th><th class="interno">Custo no fornecedor</th><th>Preço ao cliente</th><th>Aviso</th><th class="interno">O que a IA encontrou</th></tr></thead><tbody>';
+  j.linhas.forEach(function(l){
+    var nome="<td><b>"+esc(l.qualidade)+"</b></td>";
+    if(!l.existe){h+='<tr class="nao">'+nome+'<td colspan="4">não existe para este aparelho</td></tr>';return}
+    var eq='<td class="eq interno">'+esc(l.equivalente||"")+"</td>";
+    if(l.sem_estimativa){h+="<tr>"+nome+'<td class="interno">—</td><td class="preco">sem estimativa</td><td class="av"><span class="alerta">⚠</span><span class="motivo"> pergunte ao gerente</span></td>'+eq+"</tr>";return}
+    var g=iph?"iphone":grupoQ(l.qualidade),f=faixaPreco(l.custo_min,l.custo_max,g),av=motivosAviso(l,iph,k);
+    h+="<tr>"+nome+'<td class="interno">'+brl(l.custo_min)+" a "+brl(l.custo_max)+'</td><td class="preco">'+fmtFaixa(f)+'</td><td class="av">'+(av.length?'<span class="alerta">⚠</span><span class="motivo"> confirme com o gerente: '+esc(av.join("; "))+"</span>":'<span class="pos">ok</span>')+"</td>"+eq+"</tr>";
+  });
+  return h+"</tbody></table>"+htmlRefs(k);
 }
 
 /* ---- sorteio com semente ---- */
@@ -144,8 +220,9 @@ function sortear(esc,n,semente){
 }
 
 /* ---- chamada ao servidor ---- */
-async function perguntar(modelo,qualidade){
-  var r=await fetch("/api/estimar",{method:"POST",headers:{"Content-Type":"application/json","x-acesso":$("senha").value},body:JSON.stringify({modelo:modelo,qualidade:qualidade})});
+async function perguntar(modelo,qualidade,sinal){
+  var corpo=qualidade?{modelo:modelo,qualidade:qualidade}:{modelo:modelo};
+  var r=await fetch("/api/estimar",{method:"POST",signal:sinal,headers:{"Content-Type":"application/json","x-acesso":$("senha").value},body:JSON.stringify(corpo)});
   var j={};try{j=await r.json()}catch(e){}
   if(!r.ok){var e=new Error(j.erro||("erro "+r.status));e.status=r.status;throw e}
   return j;
@@ -154,7 +231,7 @@ function erro(est,real){return (est-real)/real*100}
 function fmtErro(v){return v==null?"—":'<span class="'+(Math.abs(v)<=25?"pos":"neg")+'">'+(v>=0?"+":"")+Math.round(v)+"%</span>"}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 
-var RES=[],PARAR=false;
+var RES=[],PARAR=false,CTLT=null,CTL=null;
 function resumo(){
   function stat(lista,campo,faixa){
     var v=lista.filter(function(x){return x[campo]!=null});
@@ -191,10 +268,12 @@ async function rodar(){
     var x={k:it.k,label:it.label,g:it.g,real:it.real,iph:it.iph,gem:null,eg:null,dg:false,viz:null,ev:null,dv:false};
     var v=vizinhos(it.k,it.g);
     if(v){x.viz=v;x.ev=erro(v.centro,it.real);x.dv=it.real>=v.lo&&it.real<=v.hi}
+    CTLT=new AbortController();
     try{
-      var g=await perguntar(it.label,NOME_GQ[it.g]);
+      var g=await perguntar(it.label,NOME_GQ[it.g],CTLT.signal);
       x.gem=g;var c=(g.custo_min+g.custo_max)/2;x.eg=erro(c,it.real);x.dg=it.real>=g.custo_min&&it.real<=g.custo_max;
     }catch(e){
+      if(e.name==="AbortError")break;
       motivo=e.message;
       if(e.status===401||e.status===429||e.status===503||e.status===502){RES.push(x);$("corpo").insertAdjacentHTML("beforeend",linhaTab(x));motivo=e.message;break}
     }
@@ -209,24 +288,34 @@ function msg(id,t,c){var e=$(id);e.textContent=t||"";e.className="msg"+(c?" "+c:
 async function avulsa(){
   var m=$("aModelo").value.trim();if(!m){msg("msgAvulsa","Digite o modelo.","erro");return}
   if(!$("senha").value){msg("msgAvulsa","Digite a senha de acesso.","erro");return}
-  msg("msgAvulsa","Perguntando…");$("btnAvulsa").disabled=true;
+  if(CTL)return;
+  CTL=new AbortController();var porTempo=false,t0=Date.now(),ctl=CTL,tmo=setTimeout(function(){porTempo=true;ctl.abort()},65000);
+  msg("msgAvulsa","Perguntando à IA…");$("resAvulsa").innerHTML="";
+  $("btnAvulsa").disabled=true;$("btnCancelar").hidden=false;$("btnOcultar").hidden=true;
   try{
-    var g=await perguntar(m,$("aQual").value),t="Gemini: "+brl(g.custo_min)+" a "+brl(g.custo_max)+" (confiança "+g.confianca+")"+(g.obs?" — "+g.obs:"")+" [modelo: "+g.modelo_ia+"]";
-    var k=norm(m),gq=grupoQ($("aQual").value),mod=IDX[k],real=mod?custoDoModelo(mod,gq):null,v=vizinhos(k,gq);
-    if(real!=null)t+=" · custo real no dados.json: "+brl(real);
-    t+=" · vizinhos: "+(v?brl(v.lo)+" a "+brl(v.hi):"sem estimativa");
-    msg("msgAvulsa",t,"ok");
-  }catch(e){msg("msgAvulsa",e.message,"erro")}
-  finally{$("btnAvulsa").disabled=false}
+    var j=await perguntar(m,null,ctl.signal);
+    $("resAvulsa").innerHTML='<div id="conteudoAvulsa">'+htmlTabela(m,j)+"</div>";
+    msg("msgAvulsa","Pronto em "+Math.round((Date.now()-t0)/1000)+" s · IA: "+j.modelo_ia,"ok");
+    $("btnOcultar").hidden=false;
+  }catch(e){
+    if(e.name==="AbortError")msg("msgAvulsa",porTempo?"A IA demorou demais; tente de novo.":"Consulta cancelada.",porTempo?"erro":"mut");
+    else msg("msgAvulsa",e.message,"erro");
+  }finally{clearTimeout(tmo);CTL=null;$("btnAvulsa").disabled=false;$("btnCancelar").hidden=true}
 }
 $("btnRodar").addEventListener("click",rodar);
-$("btnParar").addEventListener("click",function(){PARAR=true;$("btnParar").disabled=true});
+$("btnParar").addEventListener("click",function(){PARAR=true;$("btnParar").disabled=true;if(CTLT)CTLT.abort()});
 $("btnCopiar").addEventListener("click",async function(){
   var t=textoCopiavel();
   try{await navigator.clipboard.writeText(t);msg("msgTeste","Resultado copiado. Cole no chat.","ok")}
   catch(e){var ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand("copy");msg("msgTeste","Resultado copiado. Cole no chat.","ok")}catch(x){msg("msgTeste","Não consegui copiar. Selecione a tabela e copie.","erro")}document.body.removeChild(ta)}
 });
 $("btnAvulsa").addEventListener("click",avulsa);
+$("aModelo").addEventListener("keydown",function(e){if(e.key==="Enter"&&!$("btnAvulsa").disabled)avulsa()});
+$("btnCancelar").addEventListener("click",function(){if(CTL)CTL.abort()});
+$("btnOcultar").addEventListener("click",function(){
+  var on=$("resAvulsa").classList.toggle("ocultar");
+  $("btnOcultar").textContent=on?"Mostrar custo":"Ocultar custo";
+});
 (async function(){
   try{
     var r=await fetch("dados.json?v="+Date.now());if(!r.ok)throw new Error("dados.json não encontrado");
