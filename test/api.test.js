@@ -28,7 +28,7 @@ function gemini(status, corpo) {
 const resp = (txt) => ({ candidates: [{ content: { parts: [{ text: txt }] } }] });
 async function chama(req, env, f) {
   const res = resFalso();
-  await handler(req, res, { env: env || ENV_OK, fetch: f || gemini(200, resp('{"custo_min":200,"custo_max":300,"confianca":"media","obs":"x"}')) });
+  await handler(req, res, { espera: async () => {}, env: env || ENV_OK, fetch: f || gemini(200, resp('{"custo_min":200,"custo_max":300,"confianca":"media","obs":"x"}')) });
   let j = null; try { j = JSON.parse(res.corpo); } catch (e) {}
   return { res, j, status: res.statusCode };
 }
@@ -93,6 +93,24 @@ function t(nome, cond) { assert.ok(cond, "FALHOU: " + nome); ok++; console.log("
   t("Gemini 403 -> 502 sem repassar o corpo do Google", r.status === 502 && !r.res.corpo.includes(ENV_OK.GEMINI_API_KEY));
   r = await chama(reqFalso({}), ENV_OK, gemini(500, {}));
   t("Gemini 500 -> 502", r.status === 502);
+  r = await chama(reqFalso({}), ENV_OK, gemini(503, {}));
+  t("Gemini 503 sempre -> 503 com mensagem de sobrecarga", r.status === 503 && /sobrecarregado/.test(r.j.erro));
+  // 503 no principal, mas o de reserva responde
+  const seq = [];
+  const fSeq = async (url) => { seq.push(url); const principal = url.includes("gemini-3.6-flash"); return principal ? { status: 503, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => resp('{"custo_min":200,"custo_max":260,"confianca":"media"}') }; };
+  r = await chama(reqFalso({}), ENV_OK, fSeq);
+  t("503 no principal (2 tentativas) -> usa o modelo de reserva e responde 200", r.status === 200 && r.j.modelo_ia === "gemini-2.5-flash" && seq.filter((u) => u.includes("gemini-3.6-flash")).length === 2 && seq.length === 3);
+  // 503 uma vez e depois ok no mesmo modelo
+  let n = 0;
+  const fUma = async () => (++n === 1 ? { status: 503, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => resp('{"custo_min":200,"custo_max":260,"confianca":"alta"}') });
+  r = await chama(reqFalso({}), ENV_OK, fUma);
+  t("503 uma vez e ok na segunda -> 200 no modelo principal", r.status === 200 && r.j.modelo_ia === "gemini-3.6-flash" && n === 2);
+  // 429 no principal vai direto ao reserva (sem repetir)
+  const seq2 = [];
+  const f429 = async (url) => { seq2.push(url); return url.includes("gemini-3.6-flash") ? { status: 429, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => resp('{"custo_min":150,"custo_max":210,"confianca":"media"}') }; };
+  r = await chama(reqFalso({}), ENV_OK, f429);
+  t("429 no principal -> reserva responde, sem repetir o principal", r.status === 200 && r.j.modelo_ia === "gemini-2.5-flash" && seq2.length === 2);
+  t("modelo de reserva configurável e igual ao principal vira lista de 1", mod._interno.escolheModelos({ GEMINI_MODEL: "a", GEMINI_MODEL_RESERVA: "a" }).length === 1 && mod._interno.escolheModelos({}).length === 2);
   for (const [nome, txt] of [["texto livre", "claro! custa uns 200"], ["valor negativo", '{"custo_min":-5,"custo_max":100,"confianca":"alta"}'], ["valor absurdo", '{"custo_min":100,"custo_max":90000,"confianca":"alta"}'], ["sem números", '{"confianca":"alta"}']]) {
     r = await chama(reqFalso({}), ENV_OK, gemini(200, resp(txt)));
     t("resposta fora do formato (" + nome + ") -> 502", r.status === 502);
@@ -109,7 +127,7 @@ function t(nome, cond) { assert.ok(cond, "FALHOU: " + nome); ok++; console.log("
   mod._interno.marcas.length = 0;
   let ultimo = 0;
   const res30 = [];
-  for (let i = 0; i < 32; i++) { const rr = resFalso(); await handler(reqFalso({}), rr, { env: ENV_OK, fetch: gemini(200, resp('{"custo_min":100,"custo_max":150,"confianca":"alta"}')), agora: () => 1000000 }); res30.push(rr.statusCode); }
+  for (let i = 0; i < 32; i++) { const rr = resFalso(); await handler(reqFalso({}), rr, { espera: async () => {}, env: ENV_OK, fetch: gemini(200, resp('{"custo_min":100,"custo_max":150,"confianca":"alta"}')), agora: () => 1000000 }); res30.push(rr.statusCode); }
   t("limite por minuto: 30 passam e a 31ª leva 429", res30.slice(0, 30).every((s) => s === 200) && res30[30] === 429);
   mod._interno.marcas.length = 0;
 

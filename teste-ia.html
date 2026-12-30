@@ -211,7 +211,7 @@ async function avulsa(){
   if(!$("senha").value){msg("msgAvulsa","Digite a senha de acesso.","erro");return}
   msg("msgAvulsa","Perguntando…");$("btnAvulsa").disabled=true;
   try{
-    var g=await perguntar(m,$("aQual").value),t="Gemini: "+brl(g.custo_min)+" a "+brl(g.custo_max)+" (confiança "+g.confianca+")"+(g.obs?" — "+g.obs:"");
+    var g=await perguntar(m,$("aQual").value),t="Gemini: "+brl(g.custo_min)+" a "+brl(g.custo_max)+" (confiança "+g.confianca+")"+(g.obs?" — "+g.obs:"")+" [modelo: "+g.modelo_ia+"]";
     var k=norm(m),gq=grupoQ($("aQual").value),mod=IDX[k],real=mod?custoDoModelo(mod,gq):null,v=vizinhos(k,gq);
     if(real!=null)t+=" · custo real no dados.json: "+brl(real);
     t+=" · vizinhos: "+(v?brl(v.lo)+" a "+brl(v.hi):"sem estimativa");
