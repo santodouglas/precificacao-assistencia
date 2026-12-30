@@ -38,6 +38,8 @@ pre{margin:0;font:12px var(--mono);white-space:pre-wrap}
 .refs{margin-top:12px}
 .refs h3{font-size:13px;margin:0 0 4px}
 .ocultar .interno,.ocultar .motivo{display:none}
+details{font-size:12px;color:var(--muted)}
+details summary{cursor:pointer}
 </style>
 </head>
 <body>
@@ -63,6 +65,7 @@ pre{margin:0;font:12px var(--mono);white-space:pre-wrap}
       <button id="btnOcultar" type="button" hidden>Ocultar custo</button>
     </div>
     <div class="msg" id="msgAvulsa" aria-live="polite"></div>
+    <div id="detAvulsa"></div>
     <div id="resAvulsa" class="rolar"></div>
   </section>
 
@@ -224,8 +227,13 @@ async function perguntar(modelo,qualidade,sinal){
   var corpo=qualidade?{modelo:modelo,qualidade:qualidade}:{modelo:modelo};
   var r=await fetch("/api/estimar",{method:"POST",signal:sinal,headers:{"Content-Type":"application/json","x-acesso":$("senha").value},body:JSON.stringify(corpo)});
   var j={};try{j=await r.json()}catch(e){}
-  if(!r.ok){var e=new Error(j.erro||("erro "+r.status));e.status=r.status;throw e}
+  if(!r.ok){var e=new Error(j.erro||("erro "+r.status));e.status=r.status;e.detalhe=j.detalhe||"";e.historico=j.historico||[];throw e}
   return j;
+}
+/* detalhe técnico fica recolhido: a mensagem principal é para quem atende no balcão */
+function htmlDetalhe(detalhe,historico){
+  var t=[];if(detalhe)t.push(detalhe);if(historico&&historico.length)t.push("Tentativas: "+historico.join(" | "));
+  return t.length?"<details><summary>Detalhe técnico</summary>"+esc(t.join(" · "))+"</details>":"";
 }
 function erro(est,real){return (est-real)/real*100}
 function fmtErro(v){return v==null?"—":'<span class="'+(Math.abs(v)<=25?"pos":"neg")+'">'+(v>=0?"+":"")+Math.round(v)+"%</span>"}
@@ -274,8 +282,8 @@ async function rodar(){
       x.gem=g;var c=(g.custo_min+g.custo_max)/2;x.eg=erro(c,it.real);x.dg=it.real>=g.custo_min&&it.real<=g.custo_max;
     }catch(e){
       if(e.name==="AbortError")break;
-      motivo=e.message;
-      if(e.status===401||e.status===429||e.status===503||e.status===502){RES.push(x);$("corpo").insertAdjacentHTML("beforeend",linhaTab(x));motivo=e.message;break}
+      motivo=e.message+(e.detalhe?" ["+e.detalhe+"]":"");
+      if(e.status===401||e.status===429||e.status===503||e.status===502){RES.push(x);$("corpo").insertAdjacentHTML("beforeend",linhaTab(x));break}
     }
     RES.push(x);$("corpo").insertAdjacentHTML("beforeend",linhaTab(x));resumo();
     if(i<lista.length-1&&!PARAR)await sleep(pausa);
@@ -290,16 +298,17 @@ async function avulsa(){
   if(!$("senha").value){msg("msgAvulsa","Digite a senha de acesso.","erro");return}
   if(CTL)return;
   CTL=new AbortController();var porTempo=false,t0=Date.now(),ctl=CTL,tmo=setTimeout(function(){porTempo=true;ctl.abort()},65000);
-  msg("msgAvulsa","Perguntando à IA…");$("resAvulsa").innerHTML="";
+  msg("msgAvulsa","Perguntando à IA…");$("resAvulsa").innerHTML="";$("detAvulsa").innerHTML="";
   $("btnAvulsa").disabled=true;$("btnCancelar").hidden=false;$("btnOcultar").hidden=true;
   try{
     var j=await perguntar(m,null,ctl.signal);
     $("resAvulsa").innerHTML='<div id="conteudoAvulsa">'+htmlTabela(m,j)+"</div>";
-    msg("msgAvulsa","Pronto em "+Math.round((Date.now()-t0)/1000)+" s · IA: "+j.modelo_ia,"ok");
+    msg("msgAvulsa","Pronto em "+Math.round((Date.now()-t0)/1000)+" s · IA: "+j.modelo_ia+(j.uso?" · raciocínio "+j.uso.pensou+" tokens":""),"ok");
+    $("detAvulsa").innerHTML=htmlDetalhe("",j.historico);
     $("btnOcultar").hidden=false;
   }catch(e){
     if(e.name==="AbortError")msg("msgAvulsa",porTempo?"A IA demorou demais; tente de novo.":"Consulta cancelada.",porTempo?"erro":"mut");
-    else msg("msgAvulsa",e.message,"erro");
+    else{msg("msgAvulsa",e.message,"erro");$("detAvulsa").innerHTML=htmlDetalhe(e.detalhe,e.historico)}
   }finally{clearTimeout(tmo);CTL=null;$("btnAvulsa").disabled=false;$("btnCancelar").hidden=true}
 }
 $("btnRodar").addEventListener("click",rodar);

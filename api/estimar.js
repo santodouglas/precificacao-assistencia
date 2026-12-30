@@ -7,17 +7,19 @@
   - Sem "qualidade" no pedido: devolve a TABELA com as cinco qualidades (OLED, Premium, Diamond, Vivid, Incell) numa chamada só.
   - Se o navegador cancelar (fechar a conexão), a chamada ao Gemini é interrompida.
   Variáveis: GEMINI_API_KEY (obrigatória), ACESSO_TESTE (obrigatória, 8+ caracteres), GEMINI_MODEL e GEMINI_MODEL_RESERVA (opcionais).
-  Se o modelo principal estiver sobrecarregado (503), demorar ou estourar o limite grátis, tenta de novo uma vez e depois usa o modelo de reserva.
+  Se o modelo principal estiver sobrecarregado (503), demorar, não existir ou estourar o limite grátis, passa para o próximo da lista (principal, reserva, terceiro).
+  O raciocínio interno do modelo é reduzido ao mínimo (thinkingLevel minimal nos 3.x) para a resposta sair em poucos segundos.
 */
 const crypto = require("crypto");
 
 const MODELO_PADRAO = "gemini-3.6-flash";
-const MODELO_RESERVA = "gemini-2.5-flash";
+const MODELO_RESERVA = "gemini-3.5-flash-lite";
+const MODELO_TERCEIRO = "gemini-3.5-flash";
 const LIMITE_CORPO = 2048;
 const JANELA_MS = 60000;
 const MAX_NA_JANELA = 30; // por instância; a proteção real é a senha
-const TEMPO_TENTATIVA_MS = 25000; // por tentativa
-const TEMPO_TABELA_MS = 35000; // tabela de 5 linhas demora mais
+const TEMPO_TENTATIVA_MS = 20000; // por tentativa (consulta de uma qualidade)
+const TEMPO_TABELA_MS = 22000; // por tentativa (tabela de 5 linhas)
 const ORCAMENTO_MS = 55000; // total por consulta (a função da Vercel roda até 60 s)
 const marcas = [];
 const QUALIDADES = ["OLED", "Premium", "Diamond", "Vivid", "Incell"];
@@ -120,7 +122,6 @@ function montaPedido(aparelho, qualidade) {
               custo_max: { type: "NUMBER" },
               confianca: { type: "STRING", enum: ["alta", "media", "baixa"] },
               equivalente: { type: "STRING" },
-              obs: { type: "STRING" },
             },
             required: ["qualidade", "existe"],
           },
@@ -184,7 +185,14 @@ function normalizaResposta(texto) {
   return { custo_min: Math.round(lo), custo_max: Math.round(hi), confianca: conf, obs };
 }
 
-async function perguntarGemini(chave, modelo, pedido, fetchFn, limiteMs, sinal) {
+/* raciocínio interno no mínimo: o padrão do 3.6 Flash é "medium" e deixava a resposta lenta */
+function configPensar(modelo) {
+  if (/^gemini-3/.test(modelo)) return { thinkingConfig: { thinkingLevel: "minimal" } };
+  if (/^gemini-2\.5-flash/.test(modelo)) return { thinkingConfig: { thinkingBudget: 0 } };
+  return null;
+}
+
+async function perguntarGemini(chave, modelo, pedido, fetchFn, limiteMs, sinal, cfgPensar) {
   const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(modelo) + ":generateContent";
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), limiteMs);
@@ -197,12 +205,11 @@ async function perguntarGemini(chave, modelo, pedido, fetchFn, limiteMs, sinal) 
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: pedido.sistema }] },
         contents: [{ role: "user", parts: [{ text: pedido.texto }] }],
-        generationConfig: {
-          temperature: 0.2,
+        generationConfig: Object.assign({
           maxOutputTokens: pedido.maxTokens,
           responseMimeType: "application/json",
           responseSchema: pedido.schema,
-        },
+        }, cfgPensar || {}),
       }),
     });
   } finally {
@@ -214,7 +221,7 @@ function modeloValido(m) { return typeof m === "string" && /^[a-z0-9.\-]+$/i.tes
 function escolheModelos(env) {
   const principal = modeloValido(env.GEMINI_MODEL) ? env.GEMINI_MODEL : MODELO_PADRAO;
   const reserva = modeloValido(env.GEMINI_MODEL_RESERVA) ? env.GEMINI_MODEL_RESERVA : MODELO_RESERVA;
-  return principal === reserva ? [principal] : [principal, reserva];
+  return [principal, reserva, MODELO_TERCEIRO].filter((m, i, l) => l.indexOf(m) === i);
 }
 function textoDaResposta(dados) {
   const partes = dados && dados.candidates && dados.candidates[0] && dados.candidates[0].content && dados.candidates[0].content.parts;
@@ -230,15 +237,15 @@ async function handler(req, res, deps) {
   if (req.method !== "POST") return responder(res, 405, { erro: "use POST" }, { Allow: "POST" });
 
   const chave = env.GEMINI_API_KEY || "", senha = env.ACESSO_TESTE || "";
-  if (chave.length < 20) return responder(res, 503, { erro: "servidor sem chave do Gemini configurada" });
-  if (senha.length < 8) return responder(res, 503, { erro: "servidor sem senha de acesso configurada" });
+  if (chave.length < 20) return responder(res, 503, { erro: "A IA não está configurada. Avise o gerente.", detalhe: "servidor sem GEMINI_API_KEY configurada" });
+  if (senha.length < 8) return responder(res, 503, { erro: "A IA não está configurada. Avise o gerente.", detalhe: "servidor sem ACESSO_TESTE de 8+ caracteres" });
 
   const enviada = req.headers["x-acesso"];
-  if (typeof enviada !== "string" || !igual(enviada, senha)) return responder(res, 401, { erro: "acesso negado" });
+  if (typeof enviada !== "string" || !igual(enviada, senha)) return responder(res, 401, { erro: "acesso negado: senha incorreta" });
 
   const t0 = agora();
   while (marcas.length && t0 - marcas[0] > JANELA_MS) marcas.shift();
-  if (marcas.length >= MAX_NA_JANELA) return responder(res, 429, { erro: "muitas consultas por minuto, aguarde" }, { "Retry-After": "30" });
+  if (marcas.length >= MAX_NA_JANELA) return responder(res, 429, { erro: "Muitas consultas por minuto. Aguarde um pouco." }, { "Retry-After": "30" });
   marcas.push(t0);
 
   const tam = parseInt(req.headers["content-length"] || "0", 10);
@@ -260,40 +267,49 @@ async function handler(req, res, deps) {
   const tentativaMs = tabela ? TEMPO_TABELA_MS : TEMPO_TENTATIVA_MS;
 
   const fim = t0 + ORCAMENTO_MS;
+  const hist = [], semPensar = {};
   let ultimo = null;
+  const falha = (st, erro, detalhe, extra) => responder(res, st, { erro, detalhe: detalhe || "", historico: hist }, extra);
   for (const modelo of escolheModelos(env)) {
     for (let tent = 0; tent < 2; tent++) {
       if (estado.cancelado) return;
       const restante = fim - agora();
-      if (restante < 3000) { ultimo = ultimo || { tipo: "tempo", modelo }; break; }
+      if (restante < 3000) { ultimo = ultimo || { tipo: "tempo", modelo }; hist.push(modelo + ": sem tempo restante"); break; }
+      const cfg = semPensar[modelo] ? null : configPensar(modelo);
+      const ini = agora();
+      const nota = (txt) => hist.push(modelo + ": " + txt + " (" + Math.round((agora() - ini) / 1000) + " s)");
       let r;
-      try { r = await perguntarGemini(chave, modelo, pedido, fetchFn, Math.min(tentativaMs, restante), estado.ctl.signal); }
-      catch (e) { if (estado.cancelado) return; ultimo = { tipo: "tempo", modelo }; if (tent === 0) { await espera(1500); continue; } break; }
+      try { r = await perguntarGemini(chave, modelo, pedido, fetchFn, Math.min(tentativaMs, restante), estado.ctl.signal, cfg); }
+      catch (e) { if (estado.cancelado) return; ultimo = { tipo: "tempo", modelo }; nota("sem resposta no prazo"); break; }
 
-      if (r.status === 503) { ultimo = { tipo: "sobrecarga", modelo }; if (tent === 0) { await espera(2000); continue; } break; }
-      if (r.status === 429) { ultimo = { tipo: "limite", modelo }; break; }
-      if (r.status === 404) { ultimo = { tipo: "modelo", modelo }; break; }
-      if (r.status === 400 || r.status === 401 || r.status === 403) { ultimo = { tipo: "recusa", status: r.status, modelo }; break; }
-      if (!r.ok) { ultimo = { tipo: "falha", status: r.status, modelo }; if (tent === 0 && r.status >= 500) { await espera(1500); continue; } break; }
+      if (r.status === 503) { ultimo = { tipo: "sobrecarga", modelo }; nota("503 sobrecarregado"); if (tent === 0) { await espera(2000); continue; } break; }
+      if (r.status === 429) { ultimo = { tipo: "limite", modelo }; nota("429 limite grátis"); break; }
+      if (r.status === 404) { ultimo = { tipo: "modelo", modelo }; nota("404 modelo não encontrado"); break; }
+      if (r.status === 400 && cfg) { semPensar[modelo] = true; nota("400 com o ajuste de raciocínio; repetindo sem ele"); tent--; continue; }
+      if (r.status === 400 || r.status === 401 || r.status === 403) { ultimo = { tipo: "recusa", status: r.status, modelo }; nota("recusado (" + r.status + ")"); break; }
+      if (!r.ok) { ultimo = { tipo: "falha", status: r.status, modelo }; nota("erro " + r.status); if (tent === 0 && r.status >= 500) { await espera(1500); continue; } break; }
 
       let dados;
-      try { dados = await r.json(); } catch (e) { ultimo = { tipo: "ilegivel", modelo }; break; }
+      try { dados = await r.json(); } catch (e) { ultimo = { tipo: "ilegivel", modelo }; nota("resposta ilegível"); break; }
       const ok = tabela ? normalizaTabela(textoDaResposta(dados), aparelho) : normalizaResposta(textoDaResposta(dados));
-      if (!ok) { ultimo = { tipo: "formato", modelo }; break; }
-      return responder(res, 200, Object.assign({ modelo_ia: modelo }, ok));
+      if (!ok) { ultimo = { tipo: "formato", modelo }; nota("resposta fora do formato"); break; }
+      nota("ok");
+      const um = (dados && dados.usageMetadata) || {};
+      return responder(res, 200, Object.assign({ modelo_ia: modelo, historico: hist, uso: { pensou: um.thoughtsTokenCount || 0, saida: um.candidatesTokenCount || 0 } }, ok));
     }
   }
 
-  const m = ultimo && ultimo.modelo;
+  // mensagens simples para quem atende no balcão; o detalhe técnico vai em "detalhe" e "historico"
+  const det = hist.join(" | ");
   switch (ultimo && ultimo.tipo) {
-    case "limite": return responder(res, 429, { erro: "limite grátis do Gemini atingido; tente de novo em alguns minutos (ou amanhã)" }, { "Retry-After": "60" });
-    case "modelo": return responder(res, 502, { erro: "modelo do Gemini não encontrado; defina GEMINI_MODEL na Vercel com um modelo disponível no seu AI Studio", modelo: m });
-    case "recusa": return responder(res, 502, { erro: "o Google recusou o pedido (status " + ultimo.status + "); confira a chave e o modelo", modelo: m });
-    case "sobrecarga": return responder(res, 503, { erro: "o Gemini está sobrecarregado agora (503 do Google); tente de novo em alguns minutos", modelo: m });
-    case "tempo": return responder(res, 504, { erro: "o Gemini demorou demais para responder; tente de novo" });
-    case "ilegivel": return responder(res, 502, { erro: "resposta do Gemini ilegível" });
-    case "formato": return responder(res, 502, { erro: "o Gemini devolveu uma resposta fora do formato" });
-    default: return responder(res, 502, { erro: "falha no Gemini" + (ultimo && ultimo.status ? " (status " + ultimo.status + ")" : "") });
+    case "limite": return falha(429, "Muitas consultas agora. Aguarde alguns minutos e tente de novo.", "limite grátis do Gemini atingido. " + det, { "Retry-After": "60" });
+    case "modelo": return falha(502, "A IA não está disponível no momento. Avise o gerente.", "nenhum modelo da lista respondeu (404). Defina GEMINI_MODEL na Vercel com um modelo do seu AI Studio. " + det);
+    case "recusa": return falha(502, "A IA não está disponível no momento. Avise o gerente.", "o Google recusou o pedido (status " + ultimo.status + "); confira a chave e o modelo. " + det);
+    case "sobrecarga": return falha(503, "A IA está sobrecarregada agora. Tente de novo em instantes.", "503 do Google. " + det);
+    case "tempo": return falha(504, "A IA demorou demais para responder. Tente de novo.", det);
+    case "ilegivel": return falha(502, "A IA devolveu uma resposta que não consegui ler. Tente de novo.", det);
+    case "formato": return falha(502, "A IA devolveu uma resposta que não consegui ler. Tente de novo.", det);
+    default: return falha(502, "A IA falhou. Tente de novo.", (ultimo && ultimo.status ? "status " + ultimo.status + ". " : "") + det);
   }
 }
 

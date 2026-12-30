@@ -28,9 +28,11 @@ with sync_playwright() as p:
         if modo["v"]=="pendurado":
             penduradas.append(route); return
         if modo["v"]=="503":
-            return route.fulfill(status=503,content_type="application/json",body=json.dumps({"erro":"o Gemini está sobrecarregado agora (503 do Google); tente de novo em alguns minutos"}))
+            return route.fulfill(status=503,content_type="application/json",body=json.dumps({"erro":"A IA está sobrecarregada agora. Tente de novo em instantes.","detalhe":"503 do Google.","historico":["gemini-3.6-flash: 503 sobrecarregado (1 s)","gemini-3.5-flash-lite: 503 sobrecarregado (1 s)"]}))
+        if modo["v"]=="404":
+            return route.fulfill(status=502,content_type="application/json",body=json.dumps({"erro":"A IA não está disponível no momento. Avise o gerente.","detalhe":"nenhum modelo da lista respondeu (404). Defina GEMINI_MODEL na Vercel.","historico":["gemini-3.6-flash: 404 modelo não encontrado (0 s)"]}))
         if "qualidade" not in body:
-            return route.fulfill(status=200,content_type="application/json",body=json.dumps(dict(tabela_para(body["modelo"]),modelo_ia="gemini-teste")))
+            return route.fulfill(status=200,content_type="application/json",body=json.dumps(dict(tabela_para(body["modelo"]),modelo_ia="gemini-teste",uso={"pensou":7,"saida":300},historico=["gemini-teste: ok (3 s)"])))
         if modo["v"]=="limite" and len(chamadas)>3:
             return route.fulfill(status=429,content_type="application/json",body=json.dumps({"erro":"limite grátis do Gemini atingido"}))
         route.fulfill(status=200,content_type="application/json",body=json.dumps({"custo_min":100,"custo_max":200,"confianca":"media","obs":"","modelo_ia":"x"}))
@@ -80,7 +82,8 @@ with sync_playwright() as p:
     check("iPhone OLED: custo R$ 200 a R$ 260 -> preço R$ 500 a R$ 780","R$ 200 a R$ 260" in tabela and "R$ 500 a R$ 780" in tabela,tabela)
     check("iPhone: todas as linhas com ⚠ e aviso de 'sem validação'",pg.locator("#resAvulsa td.av .alerta").count()==3 and "iPhone: IA ainda sem validação" in tabela)
     check("frase 'Custo é interno' aparece","Custo é interno: não informe este valor ao cliente" in tabela)
-    check("mostra tempo e modelo usado","IA: gemini-teste" in pg.inner_text("#msgAvulsa"),pg.inner_text("#msgAvulsa"))
+    check("mostra tempo, modelo usado e raciocínio","IA: gemini-teste" in pg.inner_text("#msgAvulsa") and "raciocínio 7 tokens" in pg.inner_text("#msgAvulsa"),pg.inner_text("#msgAvulsa"))
+    check("sucesso: tentativas ficam no detalhe técnico recolhido","gemini-teste: ok" in pg.text_content("#detAvulsa") and pg.locator("#detAvulsa details").count()==1)
     check("Cancelar some ao terminar e Ocultar custo aparece",not pg.is_visible("#btnCancelar") and pg.is_visible("#btnOcultar"))
     # referências: anterior e seguinte com custos reais
     ref=pg.evaluate("(function(){var r=referencias('iphone 12');return {a:r.ant&&IDX[r.ant.k].label,s:r.seg&&IDX[r.seg.k].label}})()")
@@ -131,8 +134,12 @@ with sync_playwright() as p:
     pg.fill("#aModelo","<img src=x onerror=window.__y=1>"); pg.click("#btnAvulsa"); pg.wait_for_timeout(400)
     check("HTML digitado não vira elemento",pg.evaluate("!window.__y && document.querySelectorAll('#msgAvulsa img, #resAvulsa img').length===0"))
     # erro do servidor aparece em vermelho
-    modo["v"]="503"; pg.fill("#aModelo","iPhone 12"); pg.click("#btnAvulsa"); pg.wait_for_function("document.getElementById('msgAvulsa').innerText.indexOf('sobrecarregado')>=0",timeout=5000)
+    modo["v"]="503"; pg.fill("#aModelo","iPhone 12"); pg.click("#btnAvulsa"); pg.wait_for_function("document.getElementById('msgAvulsa').innerText.indexOf('sobrecarregada')>=0",timeout=5000)
     check("erro 503 mostra a mensagem em vermelho e libera o botão","erro" in pg.get_attribute("#msgAvulsa","class") and pg.is_enabled("#btnAvulsa") and not pg.is_visible("#btnCancelar"))
+    check("detalhe técnico fica recolhido (não aparece para quem atende)",pg.locator("#detAvulsa details").count()==1 and not pg.locator("#detAvulsa details").evaluate("d=>d.open") and "GEMINI" not in pg.inner_text("#msgAvulsa") and "gemini-3.6-flash: 503" not in pg.inner_text("#msgAvulsa"))
+    pg.click("#detAvulsa summary"); check("abrindo o detalhe aparecem as tentativas","gemini-3.5-flash-lite: 503" in pg.inner_text("#detAvulsa"))
+    modo["v"]="404"; pg.click("#btnAvulsa"); pg.wait_for_function("document.getElementById('msgAvulsa').innerText.indexOf('Avise o gerente')>=0",timeout=5000)
+    check("modelo não encontrado: a tela mostra só 'Avise o gerente', sem falar de Vercel ou GEMINI_MODEL","Vercel" not in pg.inner_text("#msgAvulsa") and "GEMINI_MODEL" not in pg.inner_text("#msgAvulsa") and "GEMINI_MODEL" not in pg.inner_text("#resAvulsa"))
     # ---------- cancelar ----------
     modo["v"]="pendurado"; chamadas.clear(); pg.fill("#aModelo","iPhone 12"); pg.click("#btnAvulsa"); pg.wait_for_timeout(400)
     check("durante a busca: 'Perguntando', botão travado e Cancelar visível",pg.inner_text("#msgAvulsa").startswith("Perguntando") and pg.is_disabled("#btnAvulsa") and pg.is_visible("#btnCancelar"))

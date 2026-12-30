@@ -86,20 +86,20 @@ function t(nome, cond) { assert.ok(cond, "FALHOU: " + nome); ok++; console.log("
   t("aceita corpo já interpretado (req.body da Vercel)", r.status === 200);
 
   r = await chama(reqFalso({}), ENV_OK, gemini(429, {}));
-  t("Gemini 429 -> 429 com mensagem do limite grátis", r.status === 429 && /limite/.test(r.j.erro));
+  t("Gemini 429 -> 429 com mensagem do limite grátis", r.status === 429 && /Muitas consultas/.test(r.j.erro) && /limite/.test(r.j.detalhe));
   r = await chama(reqFalso({}), ENV_OK, gemini(404, {}));
-  t("Gemini 404 -> 502 pedindo GEMINI_MODEL", r.status === 502 && /GEMINI_MODEL/.test(r.j.erro));
+  t("Gemini 404 -> 502 pedindo GEMINI_MODEL", r.status === 502 && /Avise o gerente/.test(r.j.erro) && !/GEMINI_MODEL|Vercel/.test(r.j.erro) && /GEMINI_MODEL/.test(r.j.detalhe));
   r = await chama(reqFalso({}), ENV_OK, gemini(403, { error: { message: "segredo " + ENV_OK.GEMINI_API_KEY } }));
   t("Gemini 403 -> 502 sem repassar o corpo do Google", r.status === 502 && !r.res.corpo.includes(ENV_OK.GEMINI_API_KEY));
   r = await chama(reqFalso({}), ENV_OK, gemini(500, {}));
   t("Gemini 500 -> 502", r.status === 502);
   r = await chama(reqFalso({}), ENV_OK, gemini(503, {}));
-  t("Gemini 503 sempre -> 503 com mensagem de sobrecarga", r.status === 503 && /sobrecarregado/.test(r.j.erro));
+  t("Gemini 503 sempre -> 503 com mensagem de sobrecarga", r.status === 503 && /sobrecarregada/.test(r.j.erro) && /503/.test(r.j.detalhe));
   // 503 no principal, mas o de reserva responde
   const seq = [];
   const fSeq = async (url) => { seq.push(url); const principal = url.includes("gemini-3.6-flash"); return principal ? { status: 503, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => resp('{"custo_min":200,"custo_max":260,"confianca":"media"}') }; };
   r = await chama(reqFalso({}), ENV_OK, fSeq);
-  t("503 no principal (2 tentativas) -> usa o modelo de reserva e responde 200", r.status === 200 && r.j.modelo_ia === "gemini-2.5-flash" && seq.filter((u) => u.includes("gemini-3.6-flash")).length === 2 && seq.length === 3);
+  t("503 no principal (2 tentativas) -> usa o modelo de reserva e responde 200", r.status === 200 && r.j.modelo_ia === "gemini-3.5-flash-lite" && seq.filter((u) => u.includes("gemini-3.6-flash")).length === 2 && seq.length === 3);
   // 503 uma vez e depois ok no mesmo modelo
   let n = 0;
   const fUma = async () => (++n === 1 ? { status: 503, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => resp('{"custo_min":200,"custo_max":260,"confianca":"alta"}') });
@@ -109,8 +109,8 @@ function t(nome, cond) { assert.ok(cond, "FALHOU: " + nome); ok++; console.log("
   const seq2 = [];
   const f429 = async (url) => { seq2.push(url); return url.includes("gemini-3.6-flash") ? { status: 429, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => resp('{"custo_min":150,"custo_max":210,"confianca":"media"}') }; };
   r = await chama(reqFalso({}), ENV_OK, f429);
-  t("429 no principal -> reserva responde, sem repetir o principal", r.status === 200 && r.j.modelo_ia === "gemini-2.5-flash" && seq2.length === 2);
-  t("modelo de reserva configurável e igual ao principal vira lista de 1", mod._interno.escolheModelos({ GEMINI_MODEL: "a", GEMINI_MODEL_RESERVA: "a" }).length === 1 && mod._interno.escolheModelos({}).length === 2);
+  t("429 no principal -> reserva responde, sem repetir o principal", r.status === 200 && r.j.modelo_ia === "gemini-3.5-flash-lite" && seq2.length === 2);
+  t("modelo de reserva configurável e igual ao principal vira lista de 1", mod._interno.escolheModelos({ GEMINI_MODEL: "a", GEMINI_MODEL_RESERVA: "a" }).length === 2 && mod._interno.escolheModelos({}).join() === "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.5-flash");
   for (const [nome, txt] of [["texto livre", "claro! custa uns 200"], ["valor negativo", '{"custo_min":-5,"custo_max":100,"confianca":"alta"}'], ["valor absurdo", '{"custo_min":100,"custo_max":90000,"confianca":"alta"}'], ["sem números", '{"confianca":"alta"}']]) {
     r = await chama(reqFalso({}), ENV_OK, gemini(200, resp(txt)));
     t("resposta fora do formato (" + nome + ") -> 502", r.status === 502);
@@ -184,6 +184,49 @@ function t(nome, cond) { assert.ok(cond, "FALHOU: " + nome); ok++; console.log("
     aoFechar.forEach((fn) => fn());
     await p;
     t("cancelar: interrompe a chamada ao Gemini, não repete e não responde", sinal.aborted && chamadas === 1 && resC.corpo === "");
+  }
+
+  // ---------- raciocínio mínimo, troca de modelo, mensagens simples, histórico ----------
+  {
+    const bodies = [];
+    const fCfg = async (url, opt) => { bodies.push({ url, g: JSON.parse(opt.body).generationConfig }); return { status: 200, ok: true, json: async () => Object.assign(resp('{"custo_min":200,"custo_max":260,"confianca":"alta"}'), { usageMetadata: { thoughtsTokenCount: 12, candidatesTokenCount: 40 } }) }; };
+    r = await chama(reqFalso({}), ENV_OK, fCfg);
+    t("3.x: thinkingLevel minimal, sem temperature", bodies[0].g.thinkingConfig && bodies[0].g.thinkingConfig.thinkingLevel === "minimal" && bodies[0].g.temperature === undefined);
+    t("resposta traz tempo gasto pensando e histórico das tentativas", r.j.uso.pensou === 12 && r.j.uso.saida === 40 && /gemini-3\.6-flash: ok/.test(r.j.historico.join()));
+    bodies.length = 0;
+    await chama(reqFalso({}), Object.assign({ GEMINI_MODEL: "gemini-2.5-flash" }, ENV_OK), fCfg);
+    t("2.5 Flash: thinkingBudget 0", bodies[0].g.thinkingConfig && bodies[0].g.thinkingConfig.thinkingBudget === 0);
+  }
+  {
+    // 400 por causa do ajuste de raciocínio -> repete sem ele, no mesmo modelo
+    const cfgs = [];
+    const f400 = async (url, opt) => { const g = JSON.parse(opt.body).generationConfig; cfgs.push(!!g.thinkingConfig); return g.thinkingConfig ? { status: 400, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => resp('{"custo_min":200,"custo_max":260,"confianca":"alta"}') }; };
+    r = await chama(reqFalso({}), ENV_OK, f400);
+    t("400 com thinkingConfig -> repete sem ele e responde 200 no mesmo modelo", r.status === 200 && r.j.modelo_ia === "gemini-3.6-flash" && cfgs.join() === "true,false");
+  }
+  {
+    // principal não responde no prazo (chamada abortada) -> vai direto ao reserva, sem repetir o principal
+    const urls = [];
+    const fSemPrazo = async (url) => { urls.push(url); if (url.includes("gemini-3.6-flash")) throw Object.assign(new Error("a"), { name: "AbortError" }); return { status: 200, ok: true, json: async () => resp('{"custo_min":150,"custo_max":210,"confianca":"media"}') }; };
+    r = await chama(reqFalso({}), ENV_OK, fSemPrazo);
+    t("sem resposta no prazo no principal -> passa ao reserva uma única vez", r.status === 200 && r.j.modelo_ia === "gemini-3.5-flash-lite" && urls.filter((u) => u.includes("gemini-3.6-flash")).length === 1 && /sem resposta no prazo/.test(r.j.historico.join()));
+    r = await chama(reqFalso({}), ENV_OK, async () => { throw Object.assign(new Error("a"), { name: "AbortError" }); });
+    t("nenhum modelo responde no prazo -> 504 com mensagem simples", r.status === 504 && r.j.erro === "A IA demorou demais para responder. Tente de novo." && r.j.historico.length === 3);
+  }
+  {
+    // 404 em todos os modelos: mensagem simples para o balcão, detalhe técnico à parte
+    r = await chama(reqFalso({}), ENV_OK, gemini(404, {}));
+    t("404 em todos: mensagem sem termos técnicos", r.status === 502 && r.j.erro === "A IA não está disponível no momento. Avise o gerente." && !/Vercel|GEMINI|Gemini|modelo/i.test(r.j.erro));
+    t("404 em todos: histórico lista os 3 modelos tentados", r.j.historico.length === 3 && /3\.5-flash-lite/.test(r.j.detalhe));
+    // principal 404 mas o seguinte responde
+    const f404 = async (url) => url.includes("gemini-3.6-flash") ? { status: 404, ok: false, json: async () => ({}) } : { status: 200, ok: true, json: async () => resp('{"custo_min":150,"custo_max":210,"confianca":"media"}') };
+    r = await chama(reqFalso({}), ENV_OK, f404);
+    t("404 no principal -> usa o reserva e responde 200", r.status === 200 && r.j.modelo_ia === "gemini-3.5-flash-lite");
+    r = await chama(reqFalso({}), { ACESSO_TESTE: ENV_OK.ACESSO_TESTE });
+    t("sem chave: mensagem simples e detalhe técnico separado", r.status === 503 && /Avise o gerente/.test(r.j.erro) && !/GEMINI_API_KEY/.test(r.j.erro) && /GEMINI_API_KEY/.test(r.j.detalhe));
+    r = await chama(reqFalso({}), ENV_OK, gemini(200, resp("texto livre")));
+    t("resposta ilegível: mensagem simples", r.status === 502 && /não consegui ler/.test(r.j.erro));
+    t("detalhe e histórico nunca vazam a chave", !JSON.stringify(r.j).includes(ENV_OK.GEMINI_API_KEY));
   }
   console.log("\n" + ok + " verificações ok");
 })().catch((e) => { console.error(e.message); process.exit(1); });
